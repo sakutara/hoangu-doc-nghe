@@ -41,6 +41,10 @@ Khi đang tải, chương vừa tải xong tự bỏ chọn và danh sách tự 
    - Chương đã có trong kho được giữ nguyên; chỉ thêm chương còn thiếu. Sau đó **Chọn chưa tải** → **Tải chương chưa lưu** để lấy phần còn thiếu, hoặc **Lọc lại nội dung đã lưu** để xử lý lại.
 7. Nhập file `.epub` vào app (Tủ truyện → Chọn file .epub).
 
+## Truyện ngắn (1 chương)
+Ở trang truyện của site hỗ trợ (hiện có `kanunu8.com`, ví dụ `/book3/6489/114119.html`), đầu tab Tải truyện hiện khung **Truyện ngắn ở trang này** với nút **Tải EPUB (1 chương)**: xuất riêng truyện đó (tên, tác giả, nội dung) thành một EPUB, không cần tải mục lục và không ghi vào kho. Tải cả tuyển tập thì dùng mục lục như truyện thường.
+Thêm site: khai báo trong `SHORT_SITES` (`core.js`).
+
 ## Xử lý nội dung (tự động khi tải, nhập EPUB; hoặc bấm “Lọc lại nội dung đã lưu”)
 1. Bỏ **mọi khoảng trắng** trong nội dung (kể cả dấu cách full-width, xuống dòng) — **trừ** khoảng trắng ngay sau dấu chấm, phẩy, chấm phẩy (`.` `。` `,` `，` `;` `；`) — gộp còn 1 dấu cách.
 2. Rồi dọn link/watermark (so khớp sau khi “gập” chữ full-width, chữ Cyrillic giống Latin về ASCII, nên bắt được cả `ｍ•ｈｅtｕshu.cｏm.cｏm`, `ｈｔtps://ｍ•ｈｅｔｕshｕ.ｃｏm…`):

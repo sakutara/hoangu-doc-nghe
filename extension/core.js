@@ -5,7 +5,7 @@
   const TOC_RE = /目录|目錄|章节列表|章節列表/;
   const CHAPTER_TITLE_RE = /第.{1,9}[章节節回卷]|^\s*\d+\s*[.、]|^\s*chapter\s*\d+/i;
   const CHALLENGE_RE = /Just a moment|cf-chl|challenge-form|challenges\.cloudflare\.com|captcha|验证码|人机验证|verify you are human|unusual traffic/i;
-  const SELECTORS = ['#content', '#chaptercontent', '.Readarea', '.chapter-content', 'article'];
+  const SELECTORS = ['#content', '#chaptercontent', '.Readarea', '.chapter-content', '#neirong', 'article'];
   // dfn/samp/bdo/q/u: hetushu chèn tên site / link giả vào giữa đoạn bằng các thẻ inline này.
   const SKIP_RE = /^(script|style|iframe|noscript|dfn|samp|bdo|q|u)$/i;
   const BLOCK_RE = /^(p|div|li|section|article|ul|ol|blockquote|tr)$/i;
@@ -273,6 +273,20 @@
     return m ? { vol: m[1].trim(), title: m[2].trim() } : { vol: '', title: t };
   }
 
+  // ---------- số chương tải đồng thời (cấu hình theo từng trang) ----------
+  const BATCH_DEFAULT = 30; // mặc định cho mọi trang
+  const BATCH_MAX = 50;
+  const SITE_BATCH = [{ host: 'uukanshu.cc', n: 2 }]; // mặc định riêng của từng site (người dùng chỉnh được và được ưu tiên)
+  /** Chuẩn hoá số; ngoài khoảng → mặc định. */
+  function clampBatch(v) { const n = Math.floor(Number(v)); return n >= 1 ? Math.min(BATCH_MAX, n) : BATCH_DEFAULT; }
+  /** Số chương đồng thời của một origin: giá trị người dùng đã lưu → mặc định của site → BATCH_DEFAULT. `saved` = {origin: n}. */
+  function batchFor(origin, saved) {
+    if (saved && saved[origin] != null) return clampBatch(saved[origin]);
+    let host = ''; try { host = new URL(origin).hostname; } catch (e) { host = ''; }
+    const site = SITE_BATCH.find((x) => host === x.host || host.endsWith(`.${x.host}`));
+    return site ? site.n : BATCH_DEFAULT;
+  }
+
   // ---------- sắp xếp chương theo tên ----------
   const NUM = '[0-9零〇一二两兩三四五六七八九十百千万萬]+';
   /** “一百二十三”, “两千零五”, “一零五”, “123” → số; không đọc được → null. */
@@ -356,6 +370,37 @@
     return (toc || []).map((c, i) => ({ c, r: rank.has(c.url) ? rank.get(c.url) : rank.size + i })).sort((a, b) => a.r - b.r).map((x) => x.c);
   }
 
+  // ---------- truyện ngắn (mỗi trang là một truyện trọn vẹn) ----------
+  // path: dạng URL của trang truyện; content: khối nội dung; crumb: đường dẫn có đoạn cuối là tên truyện.
+  const SHORT_SITES = [{ host: 'kanunu8.com', path: /\/\d+\.html$/, content: '#neirong', crumb: '.path .crumb' }];
+
+  /** Trang đang mở là một truyện tải riêng được (site trong SHORT_SITES)? @returns {{title,author,url,blocks,paragraphs}|null} */
+  function shortStory(d, pageUrl) {
+    let u;
+    try { u = new URL(pageUrl); } catch (e) { return null; }
+    const site = SHORT_SITES.find((x) => u.hostname === x.host || u.hostname.endsWith(`.${x.host}`));
+    if (!site || !site.path.test(u.pathname) || !d.querySelector(site.content)) return null;
+    const page = extractPage(d, pageUrl);
+    // h1 của kanunu8 ghép “tên tuyển tập + tên truyện” → tên truyện lấy ở đoạn cuối breadcrumb.
+    const crumb = d.querySelector(site.crumb);
+    const last = crumb ? (crumb.textContent || '').split(/[>›»]/).pop() : '';
+    const title = cleanTitle((last || '').trim()) || page.title;
+    const am = /\sby\s+(.+?)\s+-\s/.exec(d.title || '');
+    const blocks = page.blocks.filter((b) => b.text !== title && b.text !== squeezeSpaces(title));
+    if (!title || !blocks.length) return null;
+    return { title, author: am ? am[1].trim() : '', url: stripHash(u.href), blocks, paragraphs: blocks.map((b) => b.text) };
+  }
+
+  /** Giải mã HTML tải bằng fetch theo charset khai báo (header, rồi thẻ meta) — res.text() luôn đọc UTF-8 nên trang GBK sẽ vỡ chữ. */
+  function decodeHtml(buf, contentType) {
+    const u8 = new Uint8Array(buf);
+    const head = new TextDecoder('windows-1252').decode(u8.subarray(0, 4096));
+    const m = /charset\s*=\s*["']?\s*([\w-]+)/i.exec(contentType || '') || /<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(head);
+    let enc = m ? m[1].toLowerCase() : 'utf-8';
+    if (/^(gbk|gb2312|x-gbk)$/.test(enc)) enc = 'gb18030';
+    try { return new TextDecoder(enc).decode(u8); } catch (e) { return new TextDecoder().decode(u8); }
+  }
+
   /** Danh sách chương [{title,url,vol?}] từ trang mục lục, theo thứ tự xuất hiện, bỏ trùng URL. */
   function parseToc(d, tocUrl) {
     const base = new URL(tocUrl);
@@ -383,6 +428,9 @@
       const vol = volOf.get(a);
       items.push(vol ? { title, url: href, vol } : { title, url: href });
     };
+    // kanunu8: tên truyện/chương nằm riêng trong .mulu-list; thanh menu đầu trang có nhiều link hơn nên không đoán theo nhóm lớn nhất.
+    const listed = d.querySelectorAll('.mulu-list a[href]');
+    if (listed.length) { listed.forEach(push); return items; }
     const anchors = [...d.querySelectorAll('a[href]')];
     anchors.filter((a) => CHAPTER_TITLE_RE.test((a.textContent || '').trim())).forEach(push);
     // Nhóm link cùng khối cha lớn nhất (tiêu đề chương không theo mẫu “第N章”).
@@ -674,7 +722,7 @@
   const pad = (n) => String(n).padStart(4, '0');
 
   /** Dựng EPUB 3 (nén deflate) từ các chương; trả Promise<Uint8Array>. Mỗi chương ghi lại URL gốc ở thuộc tính data-hn-url của <body> để nhập lại đúng mục lục.
-   *  @param {{title:string,bookKey?:string,origin?:string,genres?:string[],description?:string,cover?:{mime:string,data:Uint8Array}|null,chapters:Array<{url:string,title:string,vol?:string,blocks?:Array,paragraphs:string[]}>}} book */
+   *  @param {{title:string,author?:string,bookKey?:string,origin?:string,genres?:string[],description?:string,cover?:{mime:string,data:Uint8Array}|null,chapters:Array<{url:string,title:string,vol?:string,blocks?:Array,paragraphs:string[]}>}} book */
   async function buildEpub(book) {
     // Spine rỗng làm Calibre báo "Spineless"; thà báo lỗi rõ ràng còn hơn xuất file hỏng.
     if (!book.chapters || !book.chapters.length) throw new Error('Không có chương nào để xuất EPUB.');
@@ -726,7 +774,7 @@
     const uid = `hoangu-${crc32(utf8(book.bookKey || book.title)).toString(16)}`;
     entries.push({ name: 'OEBPS/nav.xhtml', data: utf8(xhtml(book.title, `<nav epub:type="toc"><h1>Mục lục</h1><ol>${navItems.join('')}</ol></nav>`)) });
     entries.push({ name: 'OEBPS/toc.ncx', data: utf8(`<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${uid}"/></head><docTitle><text>${xmlEsc(book.title)}</text></docTitle><navMap>${ncxPoints.join('')}</navMap></ncx>`) });
-    entries.push({ name: 'OEBPS/content.opf', data: utf8(`<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${xmlEsc(book.title)}</dc:title><dc:language>zh</dc:language>${book.description ? `<dc:description>${xmlEsc(book.description)}</dc:description>` : ''}${(book.genres || []).map((g) => `<dc:subject>${xmlEsc(g)}</dc:subject>`).join('')}${book.bookKey ? `<dc:source>${xmlEsc(book.bookKey)}</dc:source>` : ''}<meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</meta>${cover ? '<meta name="cover" content="cover-image"/>' : ''}</metadata><manifest>${manifest.join('')}</manifest><spine toc="ncx">${spine.join('')}</spine></package>`) });
+    entries.push({ name: 'OEBPS/content.opf', data: utf8(`<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${xmlEsc(book.title)}</dc:title><dc:language>zh</dc:language>${book.author ? `<dc:creator>${xmlEsc(book.author)}</dc:creator>` : ''}${book.description ? `<dc:description>${xmlEsc(book.description)}</dc:description>` : ''}${(book.genres || []).map((g) => `<dc:subject>${xmlEsc(g)}</dc:subject>`).join('')}${book.bookKey ? `<dc:source>${xmlEsc(book.bookKey)}</dc:source>` : ''}<meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</meta>${cover ? '<meta name="cover" content="cover-image"/>' : ''}</metadata><manifest>${manifest.join('')}</manifest><spine toc="ncx">${spine.join('')}</spine></package>`) });
     return zipPack(entries);
   }
 
@@ -893,6 +941,6 @@
 
   root.HNCore = {
     STORE, chapterBodyKey, orderChapters, bookStorageKeys, pruneIndex, orphanBodyKeys, fmtBytes,
-    needsScripts, scrambleKeySource, descramble, contentSignature, han, stripLinks, cleanTitle, extractPage, findTocUrl, parseToc, parsePastedToc, looksLikeToc, guessBookTitle, parseCatalogMeta, parseCnNumber, sortChapters, restoreOrder, safeName, buildEpub, splitVolume, parseEpub, zipRead, cleanText, dedupeBlocks, squeezeSpaces, isChallengeHtml, stripHash, RELOAD, reloadDecision, isBlockedDoc, reloadUrl,
+    needsScripts, scrambleKeySource, descramble, contentSignature, han, stripLinks, cleanTitle, extractPage, findTocUrl, parseToc, parsePastedToc, looksLikeToc, guessBookTitle, parseCatalogMeta, parseCnNumber, sortChapters, restoreOrder, shortStory, decodeHtml, clampBatch, batchFor, BATCH_DEFAULT, BATCH_MAX, safeName, buildEpub, splitVolume, parseEpub, zipRead, cleanText, dedupeBlocks, squeezeSpaces, isChallengeHtml, stripHash, RELOAD, reloadDecision, isBlockedDoc, reloadUrl,
   };
 }(typeof globalThis !== 'undefined' ? globalThis : window));

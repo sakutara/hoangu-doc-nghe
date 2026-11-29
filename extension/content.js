@@ -8,9 +8,7 @@
   const READ_BATCH = 200; // số chương đọc từ storage mỗi lượt khi gom file
   const DELAY_MIN = 300; // nghỉ ngẫu nhiên 0,3–0,5s giữa các lượt tải
   const DELAY_JITTER = 200;
-  const BATCH_DEF = 10; // số chương tải đồng thời mỗi lượt (chỉnh được trên panel)
-  const BATCH_MAX = 30;
-  const clampBatch = (v) => { const n = Math.floor(Number(v)); return n >= 1 ? Math.min(BATCH_MAX, n) : BATCH_DEF; };
+  const { BATCH_MAX, clampBatch } = C; // số chương tải đồng thời: cấu hình theo từng trang (xem core.js batchFor)
   const LIST_PAGE = 200;
   const UNDO_MAX = 10; // số lần sắp xếp có thể hoàn tác
   // Phiên bản cách cào: 2 = đã xử lý xáo trộn/đoạn nhiễu của hetushu (chờ script, bỏ thẻ ẩn, tự giải mã). Chương lưu trước đó (không có v) có thể sai thứ tự/lẫn đoạn clone.
@@ -31,9 +29,9 @@
   const here = C.stripHash(location.href);
   const s = {
     bookKey: '', tocUrl: null, info: null, chap: {}, toc: [], livePage: null, isTocPage: false,
-    running: false, stop: false, from: 1, count: '', offset: 0, filter: '', msg: '',
+    short: null, running: false, stop: false, from: 1, count: '', offset: 0, filter: '', msg: '',
     sel: new Set(), lastClick: -1, cover: null, editing: null, tab: 'dl', current: null, follow: false, rangeOpen: false, pasteOpen: false, pasteText: '', pasteHtml: '',
-    autoReload: true, batch: BATCH_DEF, job: null, undo: [],
+    autoReload: true, batch: C.batchFor(location.origin, {}), batchBy: {}, job: null, undo: [],
   };
   /** Nhắn background (giữ lượt tải dở qua lần tải lại trang). */
   const bg = (m) => chrome.runtime.sendMessage(m).catch(() => null);
@@ -102,7 +100,7 @@
   sh.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = () => { s.tab = b.getAttribute('data-t'); saveUi(); render(); };
   });
-  const saveUi = () => store.set(K.ui, { tab: s.tab, reader: HN().state.on, mode: HN().state.mode, autoReload: s.autoReload, batch: s.batch });
+  const saveUi = () => store.set(K.ui, { tab: s.tab, reader: HN().state.on, mode: HN().state.mode, autoReload: s.autoReload, batchBy: s.batchBy });
 
   const BTN = {
     pri: 'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md bg-brand px-3 py-1.5 font-semibold text-white hover:bg-brand-dark disabled:pointer-events-none disabled:opacity-40',
@@ -285,7 +283,14 @@
         el('button', { class: BTN.chip, onclick: () => applyPastedToc(true), title: 'Thay mục lục bằng danh sách vừa dán (chương đã lưu vẫn giữ)' }, 'Thay mục lục'),
         el('button', { class: BTN.chip, onclick: () => { s.pasteOpen = false; s.pasteText = ''; s.pasteHtml = ''; render(); } }, 'Đóng'))) : '';
 
-    bd.replaceChildren(head, tools, pasteBox, chapters);
+    // --- truyện ngắn: trang đang mở tự là một truyện trọn vẹn ---
+    const shortBox = s.short ? el('div', { class: 'flex flex-col gap-1.5 rounded-md border border-brand/40 bg-white p-2' },
+      el('small', { class: 'text-xs font-semibold text-neutral-600' }, 'Truyện ngắn ở trang này'),
+      el('b', { class: 'line-clamp-2 text-[15px] leading-snug' }, s.short.title),
+      s.short.author ? el('small', { class: 'text-xs text-neutral-500' }, s.short.author) : '',
+      el('button', { class: BTN.pri, onclick: () => exportShort(), disabled: s.running, title: 'Xuất riêng truyện ở trang này thành một file EPUB' }, icon('download'), 'Tải EPUB (1 chương)')) : '';
+
+    bd.replaceChildren(shortBox, head, tools, pasteBox, chapters);
 
     // --- thanh thao tác cố định phía dưới ---
     const warn = s.msg.startsWith('⚠');
@@ -294,9 +299,9 @@
       el('div', { class: `flex max-h-[72px] items-start gap-1.5 overflow-auto whitespace-pre-wrap rounded-md border px-2 py-1 text-xs ${warn ? 'border-brand bg-brand-soft text-brand-dark' : 'border-neutral-200 bg-neutral-50 text-neutral-600'}`, role: 'status' },
         warn ? icon('alert', 'mt-px size-3.5') : '', el('span', { class: 'min-w-0 flex-1' }, s.msg || 'Sẵn sàng. Tiến độ được lưu theo URL truyện, tải lại trang không mất.')),
       s.livePage || !total ? '' : el('small', { class: 'text-xs text-neutral-500' }, 'Trang này không phải chương — chọn chương trong mục lục.'),
-      el('label', { class: 'flex items-center gap-1.5 text-xs text-neutral-600', title: `Số chương tải song song mỗi lượt khi “tải chương đã chọn” (1–${BATCH_MAX}; 1 = lần lượt từng chương). Số lớn nhanh hơn nhưng dễ bị site chặn.` },
-        'Số chương tải đồng thời',
-        el('input', { type: 'number', min: 1, max: BATCH_MAX, class: `${BTN.field} w-16`, value: String(s.batch), disabled: s.running, onchange: (e) => { s.batch = clampBatch(e.target.value); e.target.value = String(s.batch); saveUi(); } })),
+      el('label', { class: 'flex items-center gap-1.5 text-xs text-neutral-600', title: `Số chương tải song song mỗi lượt, cấu hình riêng cho trang này (${location.host}), 1–${BATCH_MAX}; 1 = lần lượt từng chương. Số lớn nhanh hơn nhưng dễ bị site chặn.` },
+        'Số chương tải đồng thời (trang này)',
+        el('input', { type: 'number', min: 1, max: BATCH_MAX, class: `${BTN.field} w-16`, value: String(s.batch), disabled: s.running, onchange: (e) => { s.batch = clampBatch(e.target.value); s.batchBy = { ...s.batchBy, [location.origin]: s.batch }; e.target.value = String(s.batch); saveUi(); } })),
       el('label', { class: 'flex cursor-pointer items-center gap-1.5 text-xs text-neutral-600', title: 'Chương bị chặn/không đọc được → tải lại cả trang để trình duyệt lấy phiên mới rồi tự tải tiếp (tối đa 3 lần mỗi chương, 30 lần mỗi lượt). Không tự bấm captcha.' },
         el('input', { type: 'checkbox', checked: s.autoReload, class: 'size-3.5 accent-[#b91c1c]', onchange: (e) => { s.autoReload = e.target.checked; saveUi(); } }),
         'Tự tải lại trang khi bị chặn rồi tải tiếp'),
@@ -446,6 +451,7 @@
 
   // ---------- tải trang ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const htmlOf = async (res) => C.decodeHtml(await res.arrayBuffer(), res.headers.get('content-type'));
 
   /** Đợi script của trang (xáo trộn rồi sắp lại / xóa thẻ p thừa) chạy xong, tối đa 12s.
    *  Trang hetushu (body[data-randomtype]): script xóa khối .mask rồi sắp lại ĐỒNG BỘ → thấy .mask biến mất là xong, chỉ đợi thêm 300ms cho chắc.
@@ -474,7 +480,7 @@
 
   async function loadViaFetch(url) {
     const res = await fetch(url, { credentials: 'include' });
-    const html = await res.text();
+    const html = await htmlOf(res);
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     if (C.needsScripts(parsed)) {
       // Script của trang không chạy trong DOMParser → tự sắp lại theo khóa (cùng thuật toán section.js); khóa không khớp thì không tin.
@@ -703,6 +709,19 @@
     const bytes = await C.buildEpub({ title: s.info.title, bookKey: s.bookKey, genres: s.info.genres, description: s.info.description, cover, chapters });
     download(fileName, bytes, 'application/epub+zip');
     say(`Đã xuất ${chapters.length} chương → ${fileName}${missing ? `\n⚠ ${missing} chương mất nội dung — bấm “Khôi phục chương mất” rồi tải lại chúng.` : '\nDữ liệu vẫn còn trong extension, có thể tải thêm chương rồi xuất lại.'}`);
+  }
+
+  /** Truyện ngắn: đóng gói riêng trang đang mở thành EPUB 1 chương — không đụng kho/mục lục của truyện (tuyển tập) đang theo dõi. */
+  async function exportShort() {
+    const st = s.short;
+    try {
+      const bytes = await C.buildEpub({ title: st.title, author: st.author, bookKey: st.url, chapters: [st] });
+      const fileName = `${C.safeName(st.title)}.epub`;
+      download(fileName, bytes, 'application/epub+zip');
+      say(`Đã xuất truyện ngắn (1 chương) → ${fileName}`);
+    } catch (err) {
+      say(`⚠ Không xuất được EPUB: ${err.message}`);
+    }
   }
 
   // ---------- nhập EPUB ----------
@@ -1105,7 +1124,7 @@
       else if (s.tocUrl) {
         say('Đang tải mục lục…');
         const res = await fetch(s.tocUrl, { credentials: 'include' });
-        const html = await res.text();
+        const html = await htmlOf(res);
         if (res.status === 403 || res.status === 429 || C.isChallengeHtml(html)) { say('⚠ Trang mục lục bị kiểm tra bot — hãy mở nó, qua kiểm tra rồi bấm lại.'); return; }
         catDoc = new DOMParser().parseFromString(html, 'text/html'); catUrl = s.tocUrl;
         list = C.parseToc(catDoc, s.tocUrl);
@@ -1136,7 +1155,8 @@
     const ui = await store.get(K.ui, {});
     if (ui.tab === 'read' || ui.tab === 'dl') s.tab = ui.tab;
     if (ui.autoReload === false) s.autoReload = false;
-    if (ui.batch) s.batch = clampBatch(ui.batch);
+    s.batchBy = ui.batchBy && typeof ui.batchBy === 'object' ? ui.batchBy : {};
+    s.batch = C.batchFor(location.origin, s.batchBy);
     let job = await bg({ type: 'job:get' });
     if (job && (job.origin !== location.origin || !job.bookKey)) { await bg({ type: 'job:clear' }); job = null; } // người dùng đã sang site khác
     HN().onChange(() => { if (s.tab === 'read') render(); });
@@ -1147,6 +1167,7 @@
     s.isTocPage = C.looksLikeToc(document, here);
     const hasContent = !s.isTocPage && C.han(page.paragraphs.join('')) > 100;
     s.livePage = hasContent ? page : null;
+    s.short = C.shortStory(document, here);
     s.tocUrl = hasContent ? C.findTocUrl(document, here) : null;
     if (s.tocUrl === here) { s.isTocPage = true; s.livePage = null; s.tocUrl = null; }
     s.pageTitle = C.guessBookTitle(document.title, s.isTocPage ? '' : page.title, document); // trang mục lục: h1 chính là tên truyện, không phải tên chương
@@ -1166,7 +1187,7 @@
     else if (!job && !s.cover && (s.isTocPage || s.tocUrl)) { // bắt đầu truyện đã có mục lục nhưng chưa có bìa/thể loại
       try {
         if (s.isTocPage) await applyCatalogMeta(document, here);
-        else { const r = await fetch(s.tocUrl, { credentials: 'include' }); const h = await r.text(); if (r.ok && !C.isChallengeHtml(h)) await applyCatalogMeta(new DOMParser().parseFromString(h, 'text/html'), s.tocUrl); }
+        else { const r = await fetch(s.tocUrl, { credentials: 'include' }); const h = await htmlOf(r); if (r.ok && !C.isChallengeHtml(h)) await applyCatalogMeta(new DOMParser().parseFromString(h, 'text/html'), s.tocUrl); }
       } catch (e) { /* bỏ qua */ }
     }
     const here1 = s.toc.findIndex((c) => C.stripHash(c.url) === here);

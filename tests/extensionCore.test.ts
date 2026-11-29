@@ -394,6 +394,46 @@ describe('quản lý kho (ADR-012)', () => {
     expect(C.restoreOrder([...r.list, added], toc.map((c) => c.url))).toEqual([...toc, added]);
   });
 
+  it('batchFor: mặc định 30, uukanshu.cc = 2, người dùng đã lưu được ưu tiên, giới hạn 1–50', () => {
+    expect(C.BATCH_DEFAULT).toBe(30);
+    expect(C.batchFor('https://hetushu.com', {})).toBe(30);
+    expect(C.batchFor('https://uukanshu.cc', {})).toBe(2);
+    expect(C.batchFor('https://www.uukanshu.cc', {})).toBe(2);
+    expect(C.batchFor('https://uukanshu.cc', { 'https://uukanshu.cc': 7 })).toBe(7);
+    expect(C.batchFor('https://hetushu.com', { 'https://uukanshu.cc': 7 })).toBe(30);
+    expect(C.clampBatch(0)).toBe(30);
+    expect(C.clampBatch(999)).toBe(C.BATCH_MAX);
+    expect(C.clampBatch('abc')).toBe(30);
+  });
+
+  it('truyện ngắn kanunu8: tên từ breadcrumb, tác giả, nội dung, EPUB 1 chương', async () => {
+    const nav = Array.from({ length: 12 }, (_, i) => `<a href="/files/${i}.html">分类${i}</a>`).join('');
+    const d = doc(`<div><div class="nav">${nav}</div></div><div class="path"><div class="crumb"><a href="/">努努书坊</a> &gt; <a href="./index.html">某某中篇作品</a> &gt;  诺亚的烦恼</div></div><div class="content"><h1>某某中篇作品  诺亚的烦恼</h1><div class="neirong" id="neirong"><p>&nbsp;&nbsp;${HAN}一<br /><br />&nbsp;&nbsp;${HAN}二</p></div></div><a href="114120.html">下一章</a>`, '某某中篇作品 -  诺亚的烦恼 by 马伯庸 - 努努书坊 - 小说在线阅读');
+    const url = 'https://www.kanunu8.com/book3/6489/114119.html';
+    const st = C.shortStory(d, url);
+    expect(st).toMatchObject({ title: '诺亚的烦恼', author: '马伯庸', url });
+    expect(st.paragraphs).toEqual([`${HAN}一`, `${HAN}二`]);
+    expect(C.shortStory(d, 'https://www.kanunu8.com/book3/6489/index.html')).toBeNull();
+    expect(C.shortStory(d, 'https://x.test/book3/6489/114119.html')).toBeNull();
+    const bytes = await C.buildEpub({ title: st.title, author: st.author, bookKey: st.url, chapters: [st] });
+    await expectValidEpub(bytes);
+    const opf = await (await JSZip.loadAsync(bytes)).file('OEBPS/content.opf')!.async('string');
+    expect(opf).toContain('<dc:creator>马伯庸</dc:creator>');
+    expect((await C.parseEpub(bytes)).chapters).toHaveLength(1);
+  });
+
+  it('kanunu8: mục lục lấy từ .mulu-list, không lẫn menu', () => {
+    const nav = Array.from({ length: 12 }, (_, i) => `<a href="/files/${i}.html">分类${i}</a>`).join('');
+    const d = doc(`<div><div>${nav}</div></div><div class="mulu-list"><ul><li><a href="1.html">甲</a></li><li><a href="2.html">乙</a></li></ul></div>`);
+    expect(C.parseToc(d, 'https://www.kanunu8.com/book3/6489/index.html').map((c: { title: string }) => c.title)).toEqual(['甲', '乙']);
+  });
+
+  it('decodeHtml: theo charset của header hoặc thẻ meta (GBK)', () => {
+    const gbk = new Uint8Array([...new TextEncoder().encode('<meta charset="gbk">'), 0xd6, 0xd0, 0xce, 0xc4]);
+    expect(C.decodeHtml(gbk.buffer, 'text/html')).toContain('中文');
+    expect(C.decodeHtml(new TextEncoder().encode('中文').buffer, 'text/html; charset=utf-8')).toBe('中文');
+  });
+
   it('bookStorageKeys: gồm meta, mục lục, bìa, bộ đệm và mọi key nội dung chương', () => {
     expect(C.bookStorageKeys('B', {
       [`${B}/1.html`]: { n: 1 },
