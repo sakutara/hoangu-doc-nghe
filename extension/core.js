@@ -453,6 +453,31 @@
   /** Mục lục dán tay → [{title,url}] cùng origin với trang. Ưu tiên HTML (giữ link khi copy vùng chọn trên trang); không có thì đọc từng dòng văn bản có URL
    *  (“tiêu đề URL”, “URL tiêu đề”, hoặc dòng tiêu đề rồi dòng URL). */
   function parsePastedToc(html, text, baseUrl) {
+  // ---------- ixdzs8.com: mục lục đầy đủ nằm ở API, không phải trong HTML ----------
+  // Trang truyện chỉ in 21 chương MỚI NHẤT (đảo ngược) + ~80 chương mẫu cách nhau 15 → đọc HTML ra thiếu và sai thứ tự.
+  // Mục lục thật: POST /novel/clist/ (bid=…) → {data:[{ordernum,title,ctype}]}; chương thứ n ở /read/<bid>/p<n>.html.
+  /** Mã truyện nếu URL là trang truyện hoặc trang chương của ixdzs8 (/read/<bid>/ hoặc /read/<bid>/p<n>.html), ngược lại null. */
+  function ixdzsBookId(url) {
+    try {
+      const u = new URL(url);
+      if (u.hostname !== 'ixdzs8.com' && !u.hostname.endsWith('.ixdzs8.com')) return null;
+      const m = /^\/read\/(\d+)\/(?:p\d+\.html)?$/.exec(u.pathname);
+      return m ? m[1] : null;
+    } catch (e) { return null; }
+  }
+
+  /** Dữ liệu API → [{title,url}] theo ordernum tăng dần (không tin thứ tự mảng), bỏ trùng số và dòng không có tên/số. */
+  function parseIxdzsToc(json, bid, origin) {
+    const rows = json && Array.isArray(json.data) ? json.data : [];
+    const seen = new Set();
+    return rows
+      .map((r, i) => ({ n: Number(r && r.ordernum), title: cleanTitle(String((r && r.title) || '')), i }))
+      .filter((r) => Number.isInteger(r.n) && r.n >= 1 && r.title)
+      .sort((a, b) => a.n - b.n || a.i - b.i)
+      .filter((r) => (seen.has(r.n) ? false : (seen.add(r.n), true)))
+      .map((r) => ({ title: r.title, url: `${origin}/read/${bid}/p${r.n}.html` }));
+  }
+
     const base = new URL(baseUrl);
     let items = [];
     if (html && /<a[\s>]/i.test(html)) {
@@ -941,6 +966,6 @@
 
   root.HNCore = {
     STORE, chapterBodyKey, orderChapters, bookStorageKeys, pruneIndex, orphanBodyKeys, fmtBytes,
-    needsScripts, scrambleKeySource, descramble, contentSignature, han, stripLinks, cleanTitle, extractPage, findTocUrl, parseToc, parsePastedToc, looksLikeToc, guessBookTitle, parseCatalogMeta, parseCnNumber, sortChapters, restoreOrder, shortStory, decodeHtml, clampBatch, batchFor, BATCH_DEFAULT, BATCH_MAX, safeName, buildEpub, splitVolume, parseEpub, zipRead, cleanText, dedupeBlocks, squeezeSpaces, isChallengeHtml, stripHash, RELOAD, reloadDecision, isBlockedDoc, reloadUrl,
+    needsScripts, scrambleKeySource, descramble, contentSignature, han, stripLinks, cleanTitle, extractPage, findTocUrl, parseToc, ixdzsBookId, parseIxdzsToc, parsePastedToc, looksLikeToc, guessBookTitle, parseCatalogMeta, parseCnNumber, sortChapters, restoreOrder, shortStory, decodeHtml, clampBatch, batchFor, BATCH_DEFAULT, BATCH_MAX, safeName, buildEpub, splitVolume, parseEpub, zipRead, cleanText, dedupeBlocks, squeezeSpaces, isChallengeHtml, stripHash, RELOAD, reloadDecision, isBlockedDoc, reloadUrl,
   };
 }(typeof globalThis !== 'undefined' ? globalThis : window));

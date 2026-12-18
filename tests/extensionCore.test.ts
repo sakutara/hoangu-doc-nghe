@@ -406,6 +406,23 @@ describe('quản lý kho (ADR-012)', () => {
     expect(C.clampBatch('abc')).toBe(30);
   });
 
+  it('ixdzs8: nhận mã truyện và dựng mục lục từ API theo ordernum, không theo thứ tự mảng', () => {
+    expect(C.ixdzsBookId('https://ixdzs8.com/read/619456/')).toBe('619456');
+    expect(C.ixdzsBookId('https://ixdzs8.com/read/619456/p509.html')).toBe('619456');
+    expect(C.ixdzsBookId('https://ixdzs8.com/read/619456/p509.html?x=1#a')).toBe('619456');
+    expect(C.ixdzsBookId('https://ixdzs8.com/sort/12/')).toBeNull();
+    expect(C.ixdzsBookId('https://x.test/read/619456/')).toBeNull();
+    const json = { rs: 200, data: [
+      { ctype: '0', ordernum: '3', title: '第3章 丙' }, { ctype: '0', ordernum: '1', title: '第1章 甲' },
+      { ctype: '0', ordernum: '10', title: '第10章 癸' }, { ctype: '0', ordernum: '2', title: '第2章 乙' },
+      { ctype: '0', ordernum: '2', title: '第2章 乙（重复）' }, { ctype: '0', ordernum: 'x', title: '坏' }, { ctype: '0', ordernum: '4', title: '' },
+    ] };
+    const toc = C.parseIxdzsToc(json, '619456', 'https://ixdzs8.com');
+    expect(toc.map((c: { title: string }) => c.title)).toEqual(['第1章 甲', '第2章 乙', '第3章 丙', '第10章 癸']);
+    expect(toc[3].url).toBe('https://ixdzs8.com/read/619456/p10.html');
+    expect(C.parseIxdzsToc(null, '1', 'https://ixdzs8.com')).toEqual([]);
+  });
+
   it('truyện ngắn kanunu8: tên từ breadcrumb, tác giả, nội dung, EPUB 1 chương', async () => {
     const nav = Array.from({ length: 12 }, (_, i) => `<a href="/files/${i}.html">分类${i}</a>`).join('');
     const d = doc(`<div><div class="nav">${nav}</div></div><div class="path"><div class="crumb"><a href="/">努努书坊</a> &gt; <a href="./index.html">某某中篇作品</a> &gt;  诺亚的烦恼</div></div><div class="content"><h1>某某中篇作品  诺亚的烦恼</h1><div class="neirong" id="neirong"><p>&nbsp;&nbsp;${HAN}一<br /><br />&nbsp;&nbsp;${HAN}二</p></div></div><a href="114120.html">下一章</a>`, '某某中篇作品 -  诺亚的烦恼 by 马伯庸 - 努努书坊 - 小说在线阅读');
