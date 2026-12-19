@@ -503,4 +503,20 @@ describe('quản lý kho (ADR-012)', () => {
     expect(C.fmtBytes(10 * 1024 * 1024)).toBe('10 MB');
     expect(C.fmtBytes(10.5 * 1024 * 1024)).toBe('11 MB');
   });
+
+  it('52shuku: trang truyện có mục lục “第N页”, tên truyện cắt từ h1, bỏ quảng cáo cuối trang', () => {
+    const links = Array.from({ length: 6 }, (_, i) => `<li class="mulu"><a href="https://www.52shuku.net/k/17_b/bjUdp_${i + 2}.html">第${i + 1}页</a></li>`).join('');
+    const intro = `<link rel="canonical" href="https://www.52shuku.net/k/17_b/bjUdp.html"><h1 class="article-title">猎罪神探_道门老九【完结】</h1><article class="article-content"><p>小说简介：</p><p>${HAN}${HAN}${HAN}</p><ul class="list">${links}</ul></article>`;
+    const d = doc(intro, '猎罪神探_道门老九【完结】在线阅读_52书库');
+    const url = 'https://www.52shuku.net/k/17_b/bjUdp.html';
+    expect(C.looksLikeToc(d, url)).toBe(true);
+    const toc = C.parseToc(d, url);
+    expect(toc).toHaveLength(6);
+    expect(toc[0]).toEqual({ title: '第1页', url: 'https://www.52shuku.net/k/17_b/bjUdp_2.html' });
+    expect(C.guessBookTitle(d.title, '', d)).toBe('猎罪神探');
+    const ch = doc(`<link rel="canonical" href="https://www.52shuku.net/k/17_b/bjUdp_2.html"><h1 class="article-title">猎罪神探_道门老九【完结】(2)</h1><article class="article-content"><p>${HAN}一</p><div class="pagination2"><ul><a href="/k/17_b/bjUdp.html">目录</a><a href="/k/17_b/bjUdp_3.html">下一页</a></ul></div><p>哦豁，小伙伴们如果觉得52书库不错，记得收藏网址</p><p>传送门：<a href="/Top/">排行榜单</a></p></article>`, '猎罪神探_道门老九【完结】(2)在线阅读_52书库');
+    expect(C.guessBookTitle(ch.title, '猎罪神探_道门老九【完结】(2)', ch)).toBe('猎罪神探');
+    const page = C.extractPage(ch, 'https://www.52shuku.net/k/17_b/bjUdp_2.html');
+    expect(page.paragraphs).toEqual([`${HAN}一`]);
+  });
 });

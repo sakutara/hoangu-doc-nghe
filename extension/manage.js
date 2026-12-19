@@ -91,6 +91,8 @@
   function render() {
     $('usage').textContent = `${st.books.length} truyện · ${st.books.reduce((n, b) => n + b.count, 0)} chương · ${C.fmtBytes(st.total)} đang dùng`;
     const orph = $('orphans');
+    $('delall').hidden = !st.books.length;
+    $('delall').disabled = st.busy;
     orph.hidden = !st.orphans.length;
     orph.textContent = `Dọn ${st.orphans.length} chương mồ côi`;
     orph.title = 'Nội dung chương còn trong kho nhưng không thuộc truyện nào (sót lại sau khi xoá/di trú). Xoá để giải phóng dung lượng.';
@@ -282,6 +284,30 @@
     });
   }
 
+  function deleteAll() {
+    const books = st.books.slice();
+    if (!books.length) return null;
+    const chapters = books.reduce((n, b) => n + b.count, 0);
+    const bytes = books.reduce((n, b) => n + b.bytes, 0);
+    if (!confirm(`Xoá TẤT CẢ ${books.length} truyện (${chapters} chương, mục lục, ảnh bìa, ${C.fmtBytes(bytes)}) khỏi extension?\nFile EPUB đã tải xuống không bị ảnh hưởng. Không hoàn tác được.`)) return null;
+    return busy(async () => {
+      const got = await ls.get([S.reg, S.idx, ...books.map((b) => S.chap(b.key))]);
+      const keys = new Set(st.orphans);
+      let idx = got[S.idx];
+      books.forEach((b) => {
+        const chap = { ...b.chap, ...(got[S.chap(b.key)] || {}) };
+        C.bookStorageKeys(b.key, chap).forEach((k) => keys.add(k));
+        idx = C.pruneIndex(idx, b.key);
+      });
+      await ls.remove([...keys]);
+      const gone = new Set(books.map((b) => b.key));
+      const reg = Array.isArray(got[S.reg]) ? got[S.reg].filter((k) => !gone.has(k)) : [];
+      await ls.set({ [S.reg]: reg, [S.idx]: idx });
+      st.sel = null; st.chapSel.clear();
+      toast(`Đã xoá ${books.length} truyện.`);
+    });
+  }
+
   function removeCover(b) {
     if (!confirm(`Gỡ ảnh bìa của “${b.info.title}”?`)) return null;
     return busy(async () => { await ls.remove(S.cover(b.key)); toast('Đã gỡ ảnh bìa.'); });
@@ -298,6 +324,7 @@
   $('sort').addEventListener('change', (e) => { st.sort = e.target.value; renderList(); });
   $('reload').addEventListener('click', () => load());
   $('orphans').addEventListener('click', () => cleanOrphans());
+  $('delall').addEventListener('click', () => deleteAll());
   // Panel ở tab khác đang tải chương → tự làm mới (gộp nhiều thay đổi liên tiếp).
   let changeTimer = 0;
   chrome.storage.onChanged.addListener((changes, area) => {

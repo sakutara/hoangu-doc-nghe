@@ -10,6 +10,8 @@
   const SKIP_RE = /^(script|style|iframe|noscript|dfn|samp|bdo|q|u)$/i;
   const BLOCK_RE = /^(p|div|li|section|article|ul|ol|blockquote|tr)$/i;
   const HEAD_RE = /^h[1-6]$/i;
+  // Dòng quảng cáo của 52shuku chèn cuối mỗi trang (“记得收藏网址…”, “传送门：排行榜单…”).
+  const PROMO_RE = /(?:52书库不错|^传送门[:：])/;
 
   // ---------- dọn nội dung ----------
   const URL_CHARS = "A-Za-z0-9\\-._~:/?#@!$&'*+,;=%\\[\\]()•·．・";
@@ -153,7 +155,7 @@
     const flush = () => {
       buf.split('\n').forEach((l) => {
         const t = cleanText(l);
-        if (t) out.push({ tag: 'p', text: t });
+        if (t && !PROMO_RE.test(t)) out.push({ tag: 'p', text: t });
       });
       buf = '';
     };
@@ -161,7 +163,7 @@
       if (n.nodeType === 3) { buf += n.nodeValue || ''; return; }
       if (n.nodeType !== 1) return;
       const name = n.tagName;
-      if (SKIP_RE.test(name) || (n.matches && n.matches('.ads,.bottem')) || isHidden(n)) return;
+      if (SKIP_RE.test(name) || (n.matches && n.matches('.ads,.bottem,.pagination2')) || isHidden(n)) return;
       if (name.toUpperCase() === 'BR') { buf += '\n'; return; }
       if (HEAD_RE.test(name)) {
         flush();
@@ -430,7 +432,8 @@
       items.push(vol ? { title, url: href, vol } : { title, url: href });
     };
     // kanunu8: tên truyện/chương nằm riêng trong .mulu-list; thanh menu đầu trang có nhiều link hơn nên không đoán theo nhóm lớn nhất.
-    const listed = d.querySelectorAll('.mulu-list a[href]');
+    // 52shuku: mục lục là danh sách “第N页” trong li.mulu (mỗi trang là một đoạn truyện).
+    const listed = d.querySelectorAll('.mulu-list a[href], li.mulu a[href]');
     if (listed.length) { listed.forEach(push); return items; }
     // kanunu8 kiểu mục lục dạng bảng (mỗi hàng 4 chương, tên “章一 …”): không theo mẫu 第N章 và nhóm hàng quá nhỏ nên menu đầu trang thắng.
     // Chương luôn là <số>.html nằm trong thư mục riêng của truyện: /book3/7086/index.html → /book3/7086/, /files/old/2011/2574.html → …/2574/.
@@ -529,6 +532,7 @@
   /** Trang mục lục? Nhiều link tiêu đề chương, hoặc (không có khối nội dung rõ ràng) một nhóm link lớn.
    *  Không dựa vào “có chữ Hán nhiều” vì mục lục cũng toàn chữ Hán. */
   function looksLikeToc(d, pageUrl) {
+    if (d.querySelectorAll('li.mulu a[href]').length >= 5) return true; // 52shuku: trang truyện có sẵn phần giới thiệu trong <article> nên không đoán theo nội dung được
     const pattern = [...d.querySelectorAll('a[href]')].filter((a) => CHAPTER_TITLE_RE.test((a.textContent || '').trim())).length;
     if (pattern >= 8) return true;
     const strict = SELECTORS.some((sel) => { const e = d.querySelector(sel); return e && han(e.textContent || '') > 100; });
@@ -600,6 +604,12 @@
   /** Tên sách: đối chiếu nhiều nguồn trên trang (meta, breadcrumb, alt bìa, h1/h2, tiêu đề tab), nguồn nào được nhiều chỗ đồng ý nhất thì thắng.
    *  Loại tên chương, tên tác giả, tên site/khẩu hiệu. `d` (tuỳ chọn) là document để đọc các nguồn ngoài tiêu đề tab. */
   function guessBookTitle(docTitle, chapterTitle, d) {
+    // 52shuku: h1 dạng “Tên truyện_Tác giả【完结】(số trang)” → tên truyện là đoạn trước dấu “_”.
+    const h52 = d && d.querySelector && d.querySelector('link[rel="canonical"][href*="52shuku.net"], .breadcrumbs a[href*="52shuku.net"]') && d.querySelector('h1.article-title');
+    if (h52) {
+      const t = cleanTitle(h52.textContent || '').replace(/\s*[(（]\d+[)）]$/, '').split('_')[0].trim();
+      if (t) return t;
+    }
     const SUFFIX = /(最新章节|最新章節|全文阅读|全文閱讀|在线阅读|在線閱讀|免费阅读|免費閱讀|免费|免費|txt下载|TXT下载|全集|无弹窗|目录|章节列表|小说|小說)+$/;
     const PREFIX = /^(免费|免費)+/;
     const norm = (t) => String(t || '').replace(/[\s\u00a0]+/g, ' ').trim().replace(SUFFIX, '').replace(PREFIX, '').trim();

@@ -635,7 +635,9 @@
       if (hit) return hit;
     }
     const dir = dirOf(here);
-    if (dir) {
+    // Mục lục là một file nằm ngay trong thư mục (52shuku: /kongbulingyi/<id>.html) → thư mục dùng chung cho nhiều truyện, không nhận diện truyện theo thư mục.
+    const sharedDir = !!dir && !!tocUrl && dirOf(tocUrl) === dir && normKey(tocUrl) !== normKey(dir);
+    if (dir && !sharedDir) {
       const hit = reg.find((k) => normKey(k) === normKey(dir) || normKey(dirOf(k) || '') === normKey(dir));
       if (hit) return hit;
     }
