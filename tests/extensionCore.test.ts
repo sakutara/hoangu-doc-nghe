@@ -423,6 +423,20 @@ describe('quản lý kho (ADR-012)', () => {
     expect(C.parseIxdzsToc(null, '1', 'https://ixdzs8.com')).toEqual([]);
   });
 
+  it('kanunu8 mục lục dạng bảng: chỉ lấy chương của truyện, giữ quyển, không lấy menu', () => {
+    const nav = Array.from({ length: 16 }, (_, i) => `<li><a href="/files/${i + 1}.html">分类${i}</a></li>`).join('');
+    const row = (ids: number[], names: string[]) => `<tr>${ids.map((id, i) => `<td><a href="${id}.html">${names[i]}</a></td>`).join('')}</tr>`;
+    const d = doc(`<ul>${nav}</ul><a href="/book3/7087/index.html">亵渎</a><table><tr><td colspan="4"><strong>卷一</strong></td></tr>${row([1, 2, 3, 4], ['序章 相约', '章一 断肠', '章二 逆缘', '章三 道途'])}<tr><td colspan="4"><strong>卷二</strong></td></tr>${row([5, 6], ['章一 知返　上', '章一 知返（中）'])}</table>`);
+    const toc = C.parseToc(d, 'https://www.kanunu8.com/book3/7086/index.html');
+    expect(toc.map((c: { title: string }) => c.title.replace(/\s+/g, ' '))).toEqual(['序章 相约', '章一 断肠', '章二 逆缘', '章三 道途', '章一 知返 上', '章一 知返（中）']);
+    expect(toc.map((c: { vol: string }) => c.vol)).toEqual(['卷一', '卷一', '卷一', '卷一', '卷二', '卷二']);
+    const sorted = C.sortChapters([...toc].reverse());
+    expect(sorted.list.map((c: { url: string }) => c.url)).toEqual(toc.map((c: { url: string }) => c.url));
+    expect(sorted.duplicates).toBe(0);
+    const sub = doc(`<a href="/files/7.html">港台</a>${[1, 2, 3].map((i) => `<a href="2574/${i}.html">第0${i}回</a>`).join('')}`);
+    expect(C.parseToc(sub, 'https://www.kanunu8.com/files/old/2011/2574.html')).toHaveLength(3);
+  });
+
   it('truyện ngắn kanunu8: tên từ breadcrumb, tác giả, nội dung, EPUB 1 chương', async () => {
     const nav = Array.from({ length: 12 }, (_, i) => `<a href="/files/${i}.html">分类${i}</a>`).join('');
     const d = doc(`<div><div class="nav">${nav}</div></div><div class="path"><div class="crumb"><a href="/">努努书坊</a> &gt; <a href="./index.html">某某中篇作品</a> &gt;  诺亚的烦恼</div></div><div class="content"><h1>某某中篇作品  诺亚的烦恼</h1><div class="neirong" id="neirong"><p>&nbsp;&nbsp;${HAN}一<br /><br />&nbsp;&nbsp;${HAN}二</p></div></div><a href="114120.html">下一章</a>`, '某某中篇作品 -  诺亚的烦恼 by 马伯庸 - 努努书坊 - 小说在线阅读');

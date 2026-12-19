@@ -1119,6 +1119,7 @@
     if (!force && s.toc.length) return;
     let list = [];
     let catDoc = null; let catUrl = here;
+    const ixBid = C.ixdzsBookId(here);
     try {
       if (ixBid) { // ixdzs8: HTML chỉ có chương mới nhất + chương mẫu → lấy mục lục đầy đủ từ API
         say('Đang tải mục lục…');
@@ -1130,7 +1131,6 @@
           try { catDoc = new DOMParser().parseFromString(await htmlOf(await fetch(s.tocUrl, { credentials: 'include' })), 'text/html'); catUrl = s.tocUrl; } catch (e) { catDoc = null; }
         }
       } else if (s.isTocPage) { list = C.parseToc(document, here); catDoc = document; }
-    const ixBid = C.ixdzsBookId(here);
       else if (s.tocUrl) {
         say('Đang tải mục lục…');
         const res = await fetch(s.tocUrl, { credentials: 'include' });

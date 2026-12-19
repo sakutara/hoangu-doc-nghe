@@ -317,14 +317,15 @@
     const sp = splitVolume(norm(c.title), norm(c.vol));
     const volNo = sp.vol ? firstNumber(sp.vol, [new RegExp(`第\\s*(${NUM})\\s*[卷部集篇册冊]`), new RegExp(`^[卷部]\\s*(${NUM})`), /(?:volume|vol\.?|quyển)\s*(\d+)/i]) : null;
     const t = sp.title;
-    const chapNo = firstNumber(t, [new RegExp(`第\\s*(${NUM})\\s*[章节節回话話]`), /^(?:chapter|chương|ch\.)\s*(\d+)/i, /^(\d+)\s*(?:[.、:_\-\s]|$)/, new RegExp(`^(${NUM})\\s*[、.]`)]);
+    const chapNo = firstNumber(t, [new RegExp(`第\\s*(${NUM})\\s*[章节節回话話]`), /^(?:chapter|chương|ch\.)\s*(\d+)/i, /^(\d+)\s*(?:[.、:_\-\s]|$)/, new RegExp(`^(${NUM})\\s*[、.]`), new RegExp(`^章\\s*(${NUM})(?![0-9零〇一二两兩三四五六七八九十百千万萬])`)]);
     let edge = 0;
     if (chapNo == null) {
       if (/^(序章|序言|序幕|序$|楔子|引子|引言|前言)/.test(t)) edge = -1;
       else if (/^(尾声|尾聲|后记|後記|番外|终章|終章|大结局|完本|完结感言)/.test(t)) edge = 1;
     }
     const pm = /[(\[【]?([上中下])[)\]】]?$/.exec(t);
-    return { vol: sp.vol, volNo, chapNo, edge, part: pm ? '上中下'.indexOf(pm[1]) : 0 };
+    const nm = !pm && /\s([一二三四五六七八九十])$/.exec(t); // “章八 无归处 三”: phần đánh bằng số sau khoảng trắng
+    return { vol: sp.vol, volNo, chapNo, edge, part: pm ? '上中下'.indexOf(pm[1]) : nm ? parseCnNumber(nm[1]) : 0 };
   }
 
   /** Sắp mục lục theo quyển trước, số chương sau. Không sửa mảng gốc.
@@ -431,6 +432,18 @@
     // kanunu8: tên truyện/chương nằm riêng trong .mulu-list; thanh menu đầu trang có nhiều link hơn nên không đoán theo nhóm lớn nhất.
     const listed = d.querySelectorAll('.mulu-list a[href]');
     if (listed.length) { listed.forEach(push); return items; }
+    // kanunu8 kiểu mục lục dạng bảng (mỗi hàng 4 chương, tên “章一 …”): không theo mẫu 第N章 và nhóm hàng quá nhỏ nên menu đầu trang thắng.
+    // Chương luôn là <số>.html nằm trong thư mục riêng của truyện: /book3/7086/index.html → /book3/7086/, /files/old/2011/2574.html → …/2574/.
+    if (/(^|\.)kanunu8\.com$/.test(base.hostname)) {
+      const dir = base.pathname.replace(/(index)?\.html$/, '').replace(/\/?$/, '/');
+      const own = [...d.querySelectorAll('a[href]')].filter((a) => {
+        try {
+          const u = new URL(a.getAttribute('href') || '', base);
+          return u.origin === base.origin && u.pathname.startsWith(dir) && /^\d+\.html$/.test(u.pathname.slice(dir.length));
+        } catch (e) { return false; }
+      });
+      if (own.length >= 3) { own.forEach(push); return items; }
+    }
     const anchors = [...d.querySelectorAll('a[href]')];
     anchors.filter((a) => CHAPTER_TITLE_RE.test((a.textContent || '').trim())).forEach(push);
     // Nhóm link cùng khối cha lớn nhất (tiêu đề chương không theo mẫu “第N章”).
@@ -450,9 +463,6 @@
     return items;
   }
 
-  /** Mục lục dán tay → [{title,url}] cùng origin với trang. Ưu tiên HTML (giữ link khi copy vùng chọn trên trang); không có thì đọc từng dòng văn bản có URL
-   *  (“tiêu đề URL”, “URL tiêu đề”, hoặc dòng tiêu đề rồi dòng URL). */
-  function parsePastedToc(html, text, baseUrl) {
   // ---------- ixdzs8.com: mục lục đầy đủ nằm ở API, không phải trong HTML ----------
   // Trang truyện chỉ in 21 chương MỚI NHẤT (đảo ngược) + ~80 chương mẫu cách nhau 15 → đọc HTML ra thiếu và sai thứ tự.
   // Mục lục thật: POST /novel/clist/ (bid=…) → {data:[{ordernum,title,ctype}]}; chương thứ n ở /read/<bid>/p<n>.html.
@@ -478,6 +488,9 @@
       .map((r) => ({ title: r.title, url: `${origin}/read/${bid}/p${r.n}.html` }));
   }
 
+  /** Mục lục dán tay → [{title,url}] cùng origin với trang. Ưu tiên HTML (giữ link khi copy vùng chọn trên trang); không có thì đọc từng dòng văn bản có URL
+   *  (“tiêu đề URL”, “URL tiêu đề”, hoặc dòng tiêu đề rồi dòng URL). */
+  function parsePastedToc(html, text, baseUrl) {
     const base = new URL(baseUrl);
     let items = [];
     if (html && /<a[\s>]/i.test(html)) {
